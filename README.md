@@ -9,6 +9,20 @@ The pipeline is procedural, with no image generation. Off-the-shelf models find 
 
 The pen work itself is plain OpenCV and NumPy.
 
+## Examples
+
+![Nova](docs/nova.jpg)
+![Nova, side](docs/nova-side.jpg)
+![Cadillac fin](docs/cadillac-fin.jpg)
+
+**Whole-photo mode** (interiors, engine bays):
+
+![Engine bay](docs/engine-bay.jpg)
+
+**Clean vs Sketchy hatching:**
+
+![Clean vs Sketchy](docs/styles.jpg)
+
 ## Install (Apple Silicon Mac)
 
 Double-click `Install.command`. It installs [uv](https://github.com/astral-sh/uv) if needed, creates a local `.venv`, and downloads the models (about 1.3 GB). Then double-click `Ink Drawing.command` and the tool opens in your browser. [README.txt](README.txt) has plain-English steps.

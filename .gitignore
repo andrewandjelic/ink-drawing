@@ -4,6 +4,7 @@
 *.jpeg
 *.webp
 !paper_grain.png
+!docs/*.jpg
 tests/
 .venv/
 __pycache__/
