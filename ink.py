@@ -55,6 +55,12 @@ def find_subjects(img):
     """[main car box, extra boxes...] or [] if no car. Extras: cars/people >= 15% of the main
     car's box area and mostly not inside it (so a car parked behind the main one is skipped)."""
     cars = detect(img, 'a car. a truck.')  # one class per pass: mixed prompts drop weaker cars
+    bikes = detect(img, 'a motorcycle.')
+    if bikes and max(bikes)[0] >= (max(cars)[0] if cars else 0) + 0.25:  # cars also score ~0.6 as 'motorcycle'
+        find_subjects.thin = True  # main subject is a bike: keep its see-through gaps open
+        cars = bikes
+    else:
+        find_subjects.thin = False
     if not cars:
         return []
     main = max(cars)[1]
@@ -92,14 +98,22 @@ def keep_big(m, frac=0.1):
     return np.isin(lab, np.nonzero(s >= frac * s.max())[0] + 1).astype(np.uint8)
 
 
-def clean_mask(m):
-    k = max(3, int(m.shape[1] * 0.01)) | 1
+def clean_mask(m, thin=False):
+    """thin: open-frame subjects (motorcycles): see-through gaps between bars, frame and
+    wheels stay open, and thin parts (mirrors, levers, spokes) aren't snipped off."""
+    k = max(3, int(m.shape[1] * (0.004 if thin else 0.01))) | 1
     m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8))
     if not m.any():
         return m
-    m = ndi.binary_fill_holes(keep_big(m)).astype(np.uint8)
-    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((15, 15), np.uint8))  # snips antennas/fringes
-    m = (cv2.GaussianBlur(m.astype(np.float32), (0, 0), 8) > 0.5).astype(np.uint8)  # smooth outline
+    m = keep_big(m)
+    filled = ndi.binary_fill_holes(m)
+    if thin:  # only fill pinholes; big holes are real gaps you can see through
+        holes = filled & ~m.astype(bool)
+        filled = m.astype(bool) | (holes & ~drop_small(holes.astype(np.uint8), 0.002 * m.sum()).astype(bool))
+    m = filled.astype(np.uint8)
+    o = 5 if thin else 15
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((o, o), np.uint8))  # snips antennas/fringes
+    m = (cv2.GaussianBlur(m.astype(np.float32), (0, 0), 3 if thin else 8) > 0.5).astype(np.uint8)  # smooth outline
     return keep_big(m)
 
 
@@ -156,10 +170,30 @@ def analyze(src, box=None, mode='auto'):
     s = WORK / max(crop.shape[:2])
     crop = cv2.resize(crop, None, fx=s, fy=s, interpolation=cv2.INTER_CUBIC if s > 1 else cv2.INTER_AREA)
     cimg = Image.fromarray(cv2.cvtColor(crop, cv2.COLOR_BGR2RGB))
-    a = dict(crop=crop, raw=None, mode=mode, parts=[], geom=(x0, y0, x1, y1), depth=depth_map(cimg))
+    a = dict(crop=crop, raw=None, mode=mode, parts=[], geom=(x0, y0, x1, y1), depth=depth_map(cimg),
+             thin=bool(getattr(find_subjects, 'thin', False)) and not box)
     if mode != 'full':
         bs = [[(b[0] - x0) * s, (b[1] - y0) * s, (b[2] - x0) * s, (b[3] - y0) * s] for b in boxes]
         a['raw'] = sam_masks(cimg, bs)
+        if a['thin']:  # bikes: SAM's whole-object mask drops small add-ons; cut those out separately
+            m0 = a['raw'][0].astype(bool)
+            mb = bs[0]
+            extra = [b for _, b in detect(cimg, 'a mirror. a bag. a fender. a headlight.', 0.25)
+                     if _inter(b, mb) > 0.6 * _area(b) and _area(b) < 0.1 * _area(mb)]
+            if extra:
+                for em in sam_masks(cimg, extra):
+                    near = cv2.dilate(m0.astype(np.uint8), np.ones((201, 201), np.uint8)) > 0  # mirrors sit on thin stalks
+                    em = em.astype(bool)
+                    if (em & near).any() and em.sum() < 0.05 * m0.sum():  # close by, and not a background blob
+                        m0 |= em
+                        # join it to the bike along the shortest gap (the stalk) so cleanup keeps it
+                        ys, xs = np.nonzero(em); cy, cx = ys.mean(), xs.mean()
+                        by, bx = np.nonzero(m0 & ~em)
+                        j = np.argmin((by - cy) ** 2 + (bx - cx) ** 2)
+                        tmp = m0.astype(np.uint8)
+                        cv2.line(tmp, (int(cx), int(cy)), (int(bx[j]), int(by[j])), 1, 7)
+                        m0 = tmp.astype(bool)
+                a['raw'][0] = m0.astype(np.uint8)
         a['parts'] = [b for _, b in detect(cimg, PARTS, 0.25)]
         a['badges'] = find_badges(cimg)
     return a
@@ -270,7 +304,7 @@ def subject_masks(a, erase=None, add=None):
         e = to_crop(a, erase)
         for m in masks:
             m[e] = 0
-    masks = [clean_mask(m) for m in masks]
+    masks = [clean_mask(m, i == 0 and a.get('thin', False)) for i, m in enumerate(masks)]
     return [m for m in masks if m.any()] or None
 
 
