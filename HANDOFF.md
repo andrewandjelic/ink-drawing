@@ -217,7 +217,42 @@ Machine: Windows 10 Pro 22H2, i9-9900K, 32 GB RAM, **RTX 2080 SUPER (8 GB)**, dr
 Changed:
 - **`Install.bat` CUDA parsing:** newer NVIDIA drivers (610.x) print `CUDA UMD Version: 13.3` instead of `CUDA Version: 13.x`. The old regex missed it and silently fell back to cu126. The pattern is now `CUDA (UMD )?Version:\s*(\d+)` (group 2), which handles both formats. Tested through cmd's `for /f`; the file is still CRLF. Nothing Mac-side changed.
 
-Cosmetic, left alone: on Windows without Developer Mode, huggingface_hub prints a long "symlinks not supported" warning per model during install. It's harmless, but a friend may find it alarming; `HF_HUB_DISABLE_SYMLINKS_WARNING=1` in `Install.bat` would silence it.
+- **Symlink warning:** on Windows without Developer Mode, huggingface_hub printed a long "symlinks not supported" warning per model during install. `Install.bat` now sets `HF_HUB_DISABLE_SYMLINKS_WARNING=1`.
+
+## Done: Fast mode, and why Intel/AMD GPUs aren't used (2026-12-02)
+
+The goal was to help low-powered Windows machines, including PCs with Intel or AMD graphics. Measured on the i9-9900K PC above:
+
+- **Where the time goes on CPU:** analysis takes 34–44 s per photo, and Grounding DINO is most of it. It runs 6–7 passes per photo (car, motorcycle, person on the full photo; parts and two badge prompts on the crop; plus mirrors for bikes) at about 6 s each. Depth (0.7 s) and SAM (3 s) are minor. The drawing step (1–4 s per slider change) is CPU OpenCV/NumPy, which no GPU backend helps.
+- **Intel/AMD GPU options at torch 2.12.1:**
+  - **torch-directml:** dead. The last release was Sept 2024, pinned to torch 2.4.1.
+  - **AMD ROCm on Windows:** only torch 2.9.1, and only RX 7000/9000 and some Ryzen AI chips. Wrong pin, and not low-power hardware.
+  - **Intel XPU (`torch==2.12.1+xpu`):** resolves for win_amd64 (85 packages), but only supports Arc and Core Ultra graphics. Untestable here: this PC has a UHD 630.
+  - **ONNX Runtime + DirectML** would cover any DX12 GPU. Grounding DINO doesn't export with either torch exporter: the legacy one fails on `aten::isin` and then `aten::cummax`; the dynamo one fails in decompositions. The only community export is `onnx-community/grounding-dino-tiny-ONNX`, with a fixed 800×800 input; its fp16 version fails on DML.
+- **Benchmark, one DINO pass (Nova):**
+
+  | backend | time |
+  |---|---|
+  | torch CPU, base | 6.0 s |
+  | torch CPU, tiny | 4.7 s |
+  | ORT CPU, tiny 800² | 4.8 s |
+  | ORT DirectML on RTX 2080 | 0.2 s |
+  | **ORT DirectML on Intel UHD 630** | **6.7 s, slower than CPU** |
+
+  So on the weak iGPUs low-power users actually have, the GPU route loses. It only wins on stronger GPUs, which is a full ONNX rewrite of DINO, SAM and depth with the less accurate tiny detector, for a minority of users. Not done.
+- **Shipped instead: Fast mode** (`ink.analyze(..., fast=True)`, `--fast`, a "Fast" checkbox in the UI). DINO sees the photo at 512 px instead of 800 (`FAST_SIZE`), and the two badge passes are skipped; they found nothing on any test photo even in full mode, and small lettering is mostly missed at 512 anyway. Tested alternatives: 640 px (1.4× faster) and 512 px with badges (1.9×).
+
+  CPU analysis, full → fast:
+
+  | photo | full | fast | speed-up |
+  |---|---|---|---|
+  | nova | 40.6 s | 14.8 s | 2.7× |
+  | motorcycle | 43.6 s | 21.0 s | 2.1× |
+  | cadillac-pair | 35.8 s | 15.3 s | 2.3× |
+
+  Fast drawings are near-identical to full on all three photos. The motorcycle keeps both mirrors and the bag; the cars keep grille and wheel detail.
+- **Defaults:** the UI ticks Fast only when `ink.DEV == 'cpu'` and `sys.platform == 'win32'`. Mac and NVIDIA defaults are unchanged, and full-mode output is byte-identical to before. The analysis cache key includes `fast`.
+- **Found while testing, not fixed:** intermittent `PermissionError` / "broken PNG file" on Gradio's own `...\Temp\gradio\<hash>\background.png` in `image_editor.preprocess`. Seen 2 times in about 4 events in one UI session and 0 in about 7 in another. The editor re-uploads the photo per event to a content-hashed path; on Windows a rewrite can collide with an event reading it. The status shows "Error"; pressing Redraw works. It's in Gradio, before ink code runs.
 
 ## TODO, in priority order
 

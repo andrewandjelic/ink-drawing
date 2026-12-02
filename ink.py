@@ -47,6 +47,10 @@ def _to(inp):
 
 WORK = 2400  # long side of the working crop; all pixel constants are tuned at this size
 PARTS = 'a headlight. a grille. a taillight. a wheel.'  # get extra detail (localized detail clusters)
+# Fast mode (slow computers): Grounding DINO sees the photo at 512 px instead of 800 and the badge
+# passes are skipped (small lettering is mostly missed at 512 anyway). About 2.3x faster analysis on
+# CPU; on the test photos the drawings were near-identical.
+FAST_SIZE = 512
 
 
 def _area(b):
@@ -64,10 +68,11 @@ def _gdino():
     return AutoProcessor.from_pretrained(mid), AutoModelForZeroShotObjectDetection.from_pretrained(mid).to(DEV)
 
 
-def detect(img, text, thr=0.3):
+def detect(img, text, thr=0.3, fast=False):
     """[(score, [x0, y0, x1, y1])] for a Grounding DINO text prompt."""
     proc, model = _gdino()
-    inp = proc(images=img, text=text, return_tensors='pt')
+    kw = {'size': {'shortest_edge': FAST_SIZE, 'longest_edge': FAST_SIZE * 1333 // 800}} if fast else {}
+    inp = proc(images=img, text=text, return_tensors='pt', **kw)
     inp = _to(inp)
     with torch.no_grad():
         out = model(**inp)
@@ -76,11 +81,11 @@ def detect(img, text, thr=0.3):
     return [(s, [float(v) for v in b]) for s, b in zip(r['scores'].tolist(), r['boxes'].cpu())]
 
 
-def find_subjects(img):
+def find_subjects(img, fast=False):
     """[main car box, extra boxes...] or [] if no car. Extras: cars/people >= 15% of the main
     car's box area and mostly not inside it (so a car parked behind the main one is skipped)."""
-    cars = detect(img, 'a car. a truck.')  # one class per pass: mixed prompts drop weaker cars
-    bikes = detect(img, 'a motorcycle.')
+    cars = detect(img, 'a car. a truck.', fast=fast)  # one class per pass: mixed prompts drop weaker cars
+    bikes = detect(img, 'a motorcycle.', fast=fast)
     if bikes and max(bikes)[0] >= (max(cars)[0] if cars else 0) + 0.25:  # cars also score ~0.6 as 'motorcycle'
         find_subjects.thin = True  # main subject is a bike: keep its see-through gaps open
         cars = bikes
@@ -90,7 +95,7 @@ def find_subjects(img):
         return []
     main = max(cars)[1]
     out = [main]
-    for _, b in sorted(cars + detect(img, 'a person.'), reverse=True):
+    for _, b in sorted(cars + detect(img, 'a person.', fast=fast), reverse=True):
         if _area(b) < 0.15 * _area(main) or _inter(b, main) > 0.7 * _area(b):
             continue
         if any(_inter(b, o) > 0.5 * (_area(b) + _area(o) - _inter(b, o)) for o in out):  # IoU > 0.5: duplicate
@@ -178,14 +183,14 @@ def find_badges(img):
     return out
 
 
-def analyze(src, box=None, mode='auto'):
-    """Slow model work, done once per photo: detect, crop/upscale, cut out, depth.
+def analyze(src, box=None, mode='auto', fast=False):
+    """Slow model work, done once per photo: detect, crop/upscale, cut out, depth. fast: see FAST_SIZE.
     -> dict(crop, raw masks (unedited, main first), mode, parts, geom, depth)"""
     H, W = src.shape[:2]
     img = Image.fromarray(cv2.cvtColor(src, cv2.COLOR_BGR2RGB))
     boxes = []
     if mode != 'full':
-        boxes = [box] if box else find_subjects(img)
+        boxes = [box] if box else find_subjects(img, fast)
         if not boxes or (mode == 'auto' and _area(boxes[0]) > 0.6 * H * W):
             mode = 'full'
         elif mode == 'auto':
@@ -209,7 +214,7 @@ def analyze(src, box=None, mode='auto'):
         if a['thin']:  # bikes: SAM's whole-object mask drops small add-ons; cut those out separately
             m0 = a['raw'][0].astype(bool)
             mb = bs[0]
-            extra = [b for _, b in detect(cimg, 'a mirror. a bag. a fender. a headlight.', 0.25)
+            extra = [b for _, b in detect(cimg, 'a mirror. a bag. a fender. a headlight.', 0.25, fast)
                      if _inter(b, mb) > 0.6 * _area(b) and _area(b) < 0.1 * _area(mb)]
             if extra:
                 for em in sam_masks(cimg, extra):
@@ -225,8 +230,8 @@ def analyze(src, box=None, mode='auto'):
                         cv2.line(tmp, (int(cx), int(cy)), (int(bx[j]), int(by[j])), 1, 7)
                         m0 = tmp.astype(bool)
                 a['raw'][0] = m0.astype(np.uint8)
-        a['parts'] = [b for _, b in detect(cimg, PARTS, 0.25)]
-        a['badges'] = find_badges(cimg)
+        a['parts'] = [b for _, b in detect(cimg, PARTS, 0.25, fast)]
+        a['badges'] = [] if fast else find_badges(cimg)
     return a
 
 
@@ -960,8 +965,8 @@ def draw(a, detail=0.7, erase=None, add=None, hide_bg=False, **kw):
                   wipe=wipe, keep=keep, **kw)
 
 
-def run(path, box=None, erase=None, mode='auto', detail=0.7, **kw):
-    a = analyze(imread(path), box, mode)
+def run(path, box=None, erase=None, mode='auto', detail=0.7, fast=False, **kw):
+    a = analyze(imread(path), box, mode, fast)
     e = imread(erase, 0) > 127 if erase else None
     return draw(a, detail, erase=e, **kw), a['mode']
 
@@ -983,10 +988,11 @@ if __name__ == '__main__':
     p.add_argument('--sheet', help='photo/scan of a full sheet of paper to draw on (with --paper)')
     p.add_argument('--style', choices=['clean', 'sketchy'], default='clean')
     p.add_argument('--hatch-angle', type=float, default=55.0, help='clean style; 55 = / (right-handed)')
+    p.add_argument('--fast', action='store_true', help='for slow computers: ~2x faster analysis, slightly less fine detail')
     p.add_argument('-o', '--out')
     a = p.parse_args()
     stem = Path(a.photo).with_suffix('')
-    (out, svg), mode = run(a.photo, a.box, a.erase, a.mode or 'auto', a.detail, light=a.light, elev=a.elev,
+    (out, svg), mode = run(a.photo, a.box, a.erase, a.mode or 'auto', a.detail, fast=a.fast, light=a.light, elev=a.elev,
                            zscale=a.zscale, svg='paper' if a.paper else 'plain', style=a.style,
                            hatch_angle=a.hatch_angle, debug=f'{stem}' if a.debug else None)
     Path(a.out or f'{stem}_ink.png').with_suffix('.svg').write_text(svg)

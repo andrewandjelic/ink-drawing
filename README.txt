@@ -37,6 +37,10 @@ Your own paper: in Pro options, drop a photo or scan of a blank sheet into
 "Paper photo" (or save it as paper.jpg in this folder) and the drawing is
 laid over the whole sheet. Use a big scan (3000px or more) so it stays sharp.
 
+Slow computer? Tick "Fast". Each new photo is ready in about half the
+time, with slightly less fine detail. On a Windows PC without an NVIDIA
+graphics card it is already ticked.
+
 Style: "Clean" draws long, even pen hatching; "Sketchy" is looser and
 scratchier. "Paper look" gives both an off-white paper finish.
 

@@ -48,12 +48,14 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requi
   - **Sketchy** draws short, scratchy stroke clusters.
 - **Hide background:** draws the car only, plus anything you paint green.
 - **Paper look:** a warm paper finish. You can also drop in a scan of your own paper under Pro options.
+- **Fast:** for slower computers. Each new photo is analysed about 2–2.7× faster (on an i9-9900K CPU, 15–21 s instead of 36–44 s) with slightly less fine detail and no badge lettering. It's on by default on Windows PCs without an NVIDIA GPU. With an NVIDIA GPU the tool runs on the GPU automatically. Intel and AMD graphics aren't used: on typical laptop graphics they were slower than the CPU (see HANDOFF.md).
 - **Pro options:** light direction, shading depth, hatch spacing and angle, outline weight, and mode (car only, car plus background, or the whole photo for interiors and engine bays).
 
 From the command line:
 
 ```bash
 python ink.py photo.jpg --paper --style clean -o out.png   # writes out.png and out.svg
+python ink.py photo.jpg --paper --fast                     # faster analysis for slow computers
 ```
 
 ## How it works

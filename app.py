@@ -1,5 +1,6 @@
 """Local web UI for ink.py.  Run:  python app.py   (or double-click "Ink Drawing.command")"""
 import hashlib
+import sys
 import tempfile
 
 import cv2
@@ -10,15 +11,15 @@ import ink
 
 MODES = {'Automatic': 'auto', 'Just the car': 'car', 'Car + background': 'bg', 'Whole photo': 'full'}
 RED, GREEN = '#ff2a2a', '#22cc44'
-_cache = {}  # (photo hash, mode) -> analyze() result. ponytail: last 3 photos kept in RAM
+_cache = {}  # (photo hash, mode, fast) -> analyze() result. ponytail: last 3 photos kept in RAM
 
 
-def analysis(photo, mode):
-    key = (hashlib.md5(photo.tobytes()).hexdigest(), mode)
+def analysis(photo, mode, fast=False):
+    key = (hashlib.md5(photo.tobytes()).hexdigest(), mode, fast)
     if key not in _cache:
         if len(_cache) >= 3:
             _cache.pop(next(iter(_cache)))
-        _cache[key] = ink.analyze(cv2.cvtColor(photo, cv2.COLOR_RGB2BGR), mode=mode)
+        _cache[key] = ink.analyze(cv2.cvtColor(photo, cv2.COLOR_RGB2BGR), mode=mode, fast=fast)
     return _cache[key]
 
 
@@ -39,11 +40,12 @@ NOTES = {'car': 'Drew the car.', 'bg': 'Drew the car and the background.',
          'full': 'Drew the whole photo (no car cut-out).'}
 
 
-def make(ed, style, hide_bg, paper_look, mode_label, detail, darkness, light, elev, zscale, spacing, outline, hatch_angle, sheet):
+def make(ed, style, hide_bg, paper_look, mode_label, detail, darkness, light, elev, zscale, spacing, outline, hatch_angle, sheet,
+         fast=False):
     if not ed or ed.get('background') is None:
         return None, None, ''
     photo = ed['background'][:, :, :3]
-    a = analysis(photo, 'bg' if hide_bg else MODES[mode_label])
+    a = analysis(photo, 'bg' if hide_bg else MODES[mode_label], fast)
     erase, add = brush_masks(ed, photo.shape[:2])
     hide = hide_bg and a['raw'] is not None
     out, svg = ink.draw(a, detail, erase=erase, add=add, hide_bg=hide, light=light, elev=elev, zscale=zscale,
@@ -126,6 +128,9 @@ with gr.Blocks(title='Ink Drawing') as app:
             paper_look = gr.Checkbox(True, label='Paper look', info='Off-white paper and soft black ink. Off: pure black and white.')
             hide_bg = gr.Checkbox(False, label='Hide background',
                                   info='Draw only the car. Then paint green over anything else to keep (a rock, a person).')
+            # on by default only on Windows PCs without an NVIDIA GPU (Mac and GPU defaults unchanged)
+            fast = gr.Checkbox(ink.DEV == 'cpu' and sys.platform == 'win32', label='Fast',
+                               info='For slower computers: about twice as fast per new photo, slightly less fine detail.')
             redraw = gr.Button('Redraw', variant='primary', elem_id='redraw')
             pro = gr.Checkbox(False, label='Pro options')
             with gr.Group(visible=False) as pro_box:
@@ -145,10 +150,10 @@ with gr.Blocks(title='Ink Drawing') as app:
             download = gr.File(label='Download (PNG image + SVG vector)', elem_id='download', height=130, file_count='multiple')
 
     pro.change(lambda v: gr.update(visible=v), pro, pro_box)
-    inputs = [editor, style, hide_bg, paper_look, mode, detail, darkness, light, elev, zscale, spacing, outline, hatch_angle, sheet]
+    inputs = [editor, style, hide_bg, paper_look, mode, detail, darkness, light, elev, zscale, spacing, outline, hatch_angle, sheet, fast]
     editor.upload(make, inputs, [result, download, status])
     redraw.click(make, inputs, [result, download, status])
-    for s in [sheet, style, hide_bg, paper_look, mode, detail, darkness, light, elev, zscale, spacing, outline, hatch_angle]:
+    for s in [sheet, style, hide_bg, paper_look, fast, mode, detail, darkness, light, elev, zscale, spacing, outline, hatch_angle]:
         s.release(make, inputs, [result, download, status]) if isinstance(s, gr.Slider) else s.change(make, inputs, [result, download, status])
 
 if __name__ == '__main__':

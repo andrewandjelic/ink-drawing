@@ -14,6 +14,9 @@ if /I not "%PROCESSOR_ARCHITECTURE%"=="AMD64" (
 )
 
 set "PATH=%USERPROFILE%\.local\bin;%PATH%"
+REM Windows without Developer Mode can't make symlinks; Hugging Face copies files instead and
+REM would print a long, harmless warning per model. Hide it.
+set HF_HUB_DISABLE_SYMLINKS_WARNING=1
 where uv >nul 2>nul
 if errorlevel 1 (
   echo Step 1/3: installing uv...
