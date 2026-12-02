@@ -1,0 +1,11 @@
+# Pinned to the versions the tool was tested with (Apple Silicon Mac, Python 3.12).
+torch==2.12.1
+transformers==5.13.0
+huggingface-hub==1.33.0
+safetensors==0.8.0
+gradio==6.33.0
+opencv-python-headless==5.0.0.93
+numpy==2.5.5
+scipy==1.18.1
+pillow==13.0.0
+scikit-image==0.26.0

@@ -1,0 +1,11 @@
+# photos and drawings stay local (faces, licence plates)
+*.png
+*.jpg
+*.jpeg
+*.webp
+!paper_grain.png
+tests/
+.venv/
+__pycache__/
+.DS_Store
+paper.jpg
