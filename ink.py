@@ -935,7 +935,7 @@ def paper(out, seed=0, sheet=None):
     # ink ~#2a2826 (soft charcoal): grain shows through faintly; marker passes visible inside wide blacks
     solid = cv2.distanceTransform((out < 128).astype(np.uint8), cv2.DIST_L2, 3)
     streak = cv2.GaussianBlur(noise(3), (0, 0), sigmaX=1, sigmaY=12)
-    lift = np.clip((solid - 4) / 10, 0, 1) * np.clip(streak, 0, None) * 7 + 2.0 * g + 3 * noise(40)
+    lift = np.clip((solid - 4) / 10, 0, 1) * np.clip(streak, 0, None) * 7 + 2.0 * g + 0.7 * noise(40)  # low: big blotches looked mottled
     I = np.clip(np.array([42, 40, 38], np.float32)[None, None] + lift[..., None], 0, 255)
     if sheet is not None:  # full sheet as the backdrop; ink multiplied in like real ink on paper
         P = cover(sheet, H, W).astype(np.float32)

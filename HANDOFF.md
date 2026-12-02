@@ -135,7 +135,7 @@ Dependencies: opencv-python, numpy, scipy, rembg (+ onnxruntime).
   - Seeded, so the strokes don't move when sliders change.
 - **`paper()` finishing pass:**
   - Paper is (246, 243, 236) plus grain from a real scan. `paper_grain.png` is the high-passed version of Andrew's blackpaper.webp, mirror-tiled and upscaled 2×.
-  - Ink is about #2a2826 (soft charcoal), with faint grain showing through and marker streaks inside wide blacks.
+  - Ink is about #2a2826 (soft charcoal), with faint grain showing through and marker streaks inside wide blacks. Low-frequency blotching is kept small (0.7) because it looked mottled in big blacks.
   - Edges are bled and re-thresholded against the grain.
   - Turned on by the UI's "Paper look" switch (default on) or the CLI's `--paper`.
 - **`paper_grain.png` must ship with the app.** It's in the zip.
