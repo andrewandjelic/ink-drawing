@@ -21,6 +21,30 @@ import torch
 from PIL import Image
 from scipy import ndimage as ndi
 
+def imread(path, flags=cv2.IMREAD_COLOR):
+    """cv2.imread that also works on Windows paths with non-ASCII characters (e.g. a user
+    folder named 'José'), which plain cv2.imread can't open there."""
+    data = np.fromfile(str(path), np.uint8)
+    return cv2.imdecode(data, flags) if data.size else None
+
+
+def imwrite(path, img):
+    ok, buf = cv2.imencode(Path(path).suffix or '.png', img)
+    if ok:
+        buf.tofile(str(path))
+    return ok
+
+
+# NVIDIA GPU if there is one (Windows/Linux with the CUDA build of torch), else CPU.
+# ponytail: Apple's MPS is left off; untested with these models, CPU is fast enough on a Mac.
+DEV = 'cuda' if torch.cuda.is_available() else 'cpu'
+
+
+def _to(inp):
+    """Processor output -> model device (only the tensors; size lists stay put)."""
+    return {k: v.to(DEV) if hasattr(v, 'to') else v for k, v in inp.items()}
+
+
 WORK = 2400  # long side of the working crop; all pixel constants are tuned at this size
 PARTS = 'a headlight. a grille. a taillight. a wheel.'  # get extra detail (localized detail clusters)
 
@@ -37,18 +61,19 @@ def _inter(a, b):
 def _gdino():
     from transformers import AutoModelForZeroShotObjectDetection, AutoProcessor
     mid = 'IDEA-Research/grounding-dino-base'
-    return AutoProcessor.from_pretrained(mid), AutoModelForZeroShotObjectDetection.from_pretrained(mid)
+    return AutoProcessor.from_pretrained(mid), AutoModelForZeroShotObjectDetection.from_pretrained(mid).to(DEV)
 
 
 def detect(img, text, thr=0.3):
     """[(score, [x0, y0, x1, y1])] for a Grounding DINO text prompt."""
     proc, model = _gdino()
     inp = proc(images=img, text=text, return_tensors='pt')
+    inp = _to(inp)
     with torch.no_grad():
         out = model(**inp)
-    r = proc.post_process_grounded_object_detection(out, inp.input_ids, threshold=thr, text_threshold=0.25,
+    r = proc.post_process_grounded_object_detection(out, inp['input_ids'], threshold=thr, text_threshold=0.25,
                                                     target_sizes=[img.size[::-1]])[0]
-    return [(s, [float(v) for v in b]) for s, b in zip(r['scores'].tolist(), r['boxes'])]
+    return [(s, [float(v) for v in b]) for s, b in zip(r['scores'].tolist(), r['boxes'].cpu())]
 
 
 def find_subjects(img):
@@ -77,15 +102,15 @@ def find_subjects(img):
 @functools.lru_cache(None)
 def _sam():
     from transformers import SamModel, SamProcessor
-    return SamProcessor.from_pretrained('facebook/sam-vit-base'), SamModel.from_pretrained('facebook/sam-vit-base')
+    return SamProcessor.from_pretrained('facebook/sam-vit-base'), SamModel.from_pretrained('facebook/sam-vit-base').to(DEV)
 
 
 def sam_masks(img, boxes):
     proc, sam = _sam()
     inp = proc(img, input_boxes=[boxes], return_tensors='pt')
     with torch.no_grad():
-        out = sam(**inp, multimask_output=False)
-    m = proc.image_processor.post_process_masks(out.pred_masks, inp['original_sizes'], inp['reshaped_input_sizes'])[0]
+        out = sam(**_to(inp), multimask_output=False)
+    m = proc.image_processor.post_process_masks(out.pred_masks.cpu(), inp['original_sizes'], inp['reshaped_input_sizes'])[0]
     return [m[i, 0].numpy().astype(np.uint8) for i in range(len(boxes))]
 
 
@@ -117,11 +142,17 @@ def clean_mask(m, thin=False):
     return keep_big(m)
 
 
+@functools.lru_cache(None)
+def _depth_pipe():
+    from transformers import pipeline
+    return pipeline('depth-estimation', model='depth-anything/Depth-Anything-V2-Small-hf', device=DEV)
+
+
 def depth_map(img):
     """Relative inverse depth (bigger = closer), at img resolution."""
     from transformers import pipeline
-    pipe = pipeline('depth-estimation', model='depth-anything/Depth-Anything-V2-Small-hf')
-    d = pipe(img)['predicted_depth'].squeeze().numpy().astype(np.float32)
+    pipe = _depth_pipe()
+    d = pipe(img)['predicted_depth'].squeeze().cpu().numpy().astype(np.float32)
     return cv2.resize(d, img.size, interpolation=cv2.INTER_CUBIC)
 
 
@@ -131,7 +162,7 @@ def warmup():
     _gdino()
     SamProcessor.from_pretrained('facebook/sam-vit-base'); SamModel.from_pretrained('facebook/sam-vit-base')
     pipeline('depth-estimation', model='depth-anything/Depth-Anything-V2-Small-hf')
-    print('models ready')
+    print('models ready, running on', 'NVIDIA GPU (' + torch.cuda.get_device_name(0) + ')' if DEV == 'cuda' else 'CPU')
 
 
 def find_badges(img):
@@ -259,9 +290,9 @@ def snap_keep(a, add):
     if pts:  # one batched call: each point is its own prompt
         inp = proc(img, input_points=[[[p] for p in pts]], input_labels=[[[1] for _ in pts]], return_tensors='pt')
         with torch.no_grad():
-            out = sam(**inp, multimask_output=True)
-        ms = proc.image_processor.post_process_masks(out.pred_masks, inp['original_sizes'], inp['reshaped_input_sizes'])[0].numpy()
-        scores = out.iou_scores[0].numpy()
+            out = sam(**_to(inp), multimask_output=True)
+        ms = proc.image_processor.post_process_masks(out.pred_masks.cpu(), inp['original_sizes'], inp['reshaped_input_sizes'])[0].numpy()
+        scores = out.iou_scores[0].cpu().numpy()
         for j in range(len(pts)):
             best, bscore = None, -1
             for m, sc in zip(ms[j], scores[j]):
@@ -274,9 +305,9 @@ def snap_keep(a, add):
     if boxes:
         inp = proc(img, input_boxes=[boxes], return_tensors='pt')
         with torch.no_grad():
-            out = sam(**inp, multimask_output=True)
-        ms = proc.image_processor.post_process_masks(out.pred_masks, inp['original_sizes'], inp['reshaped_input_sizes'])[0].numpy()
-        scores = out.iou_scores[0].numpy()
+            out = sam(**_to(inp), multimask_output=True)
+        ms = proc.image_processor.post_process_masks(out.pred_masks.cpu(), inp['original_sizes'], inp['reshaped_input_sizes'])[0].numpy()
+        scores = out.iou_scores[0].cpu().numpy()
         for j in range(len(boxes)):
             cands = [(m.sum(), m) for m, sc in zip(ms[j], scores[j]) if ok(m) and sc >= scores[j].max() - 0.1]
             if cands:
@@ -850,7 +881,7 @@ def to_svg(shapes, fills, wiped, box, style='paper'):
 def _grain():
     """Paper grain from a real scan (paper_grain.png: high-passed, stored as 128 + 6*grain),
     mirror-tiled so it has no seams, used at native resolution (upscaling made it look soft)."""
-    g = (cv2.imread(str(Path(__file__).with_name('paper_grain.png')), 0).astype(np.float32) - 128) / 6
+    g = (imread(Path(__file__).with_name('paper_grain.png'), 0).astype(np.float32) - 128) / 6
     g = np.vstack([np.hstack([g, g[:, ::-1]]), np.hstack([g[::-1], g[::-1, ::-1]])])
     return g / (g.std() + 1e-6)
 
@@ -869,7 +900,7 @@ def default_sheet():
     for n in ('paper.jpg', 'paper.jpeg', 'paper.png'):
         p = Path(__file__).with_name(n)
         if p.exists():
-            return cv2.cvtColor(cv2.imread(str(p)), cv2.COLOR_BGR2RGB)
+            return cv2.cvtColor(imread(p), cv2.COLOR_BGR2RGB)
     return None
 
 
@@ -930,8 +961,8 @@ def draw(a, detail=0.7, erase=None, add=None, hide_bg=False, **kw):
 
 
 def run(path, box=None, erase=None, mode='auto', detail=0.7, **kw):
-    a = analyze(cv2.imread(path), box, mode)
-    e = cv2.imread(erase, 0) > 127 if erase else None
+    a = analyze(imread(path), box, mode)
+    e = imread(erase, 0) > 127 if erase else None
     return draw(a, detail, erase=e, **kw), a['mode']
 
 
@@ -960,7 +991,7 @@ if __name__ == '__main__':
                            hatch_angle=a.hatch_angle, debug=f'{stem}' if a.debug else None)
     Path(a.out or f'{stem}_ink.png').with_suffix('.svg').write_text(svg)
     if a.paper:
-        sh = cv2.cvtColor(cv2.imread(a.sheet), cv2.COLOR_BGR2RGB) if a.sheet else default_sheet()
+        sh = cv2.cvtColor(imread(a.sheet), cv2.COLOR_BGR2RGB) if a.sheet else default_sheet()
         out = cv2.cvtColor(paper(out, sheet=sh), cv2.COLOR_RGB2BGR)
-    cv2.imwrite(a.out or f'{stem}_ink.png', out)
+    imwrite(a.out or f'{stem}_ink.png', out)
     print(f'{mode} mode -> {a.out or f"{stem}_ink.png"} (+ .svg)')

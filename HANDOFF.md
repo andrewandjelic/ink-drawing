@@ -182,6 +182,43 @@ Dependencies: opencv-python, numpy, scipy, rembg (+ onnxruntime).
   - SVG with named layers (outline, lines, hatching, blacks, paper).
   - A transparent-background PNG.
 
+## Done: Windows version
+
+- **`Install.bat` / `Ink Drawing.bat`:** Windows twins of the .command files. They use CRLF line endings, and `.gitattributes` keeps them that way.
+- **Installer steps:** installs uv with the PowerShell script, then builds `.venv\Scripts\python.exe` from the same requirements.txt.
+- **NVIDIA GPUs:** if `nvidia-smi` exists, the installer reinstalls `torch==2.12.1+cu126`, or `+cu130` when the driver reports CUDA 13 or newer (RTX 50-series needs it). It uses `--extra-index-url` pytorch.org with `--index-strategy unsafe-best-match`; without that, uv takes numpy from the pytorch index and fails.
+  - Both CUDA builds were dry-run resolved for win_amd64 py3.12: 65 packages, with CUDA bundled in the torch wheel.
+- **Code:**
+  - `ink.DEV` is 'cuda' when available (Mac stays on CPU), and all three models move to it.
+  - Models are now cached between photos, which takes about 15 s off each new photo.
+  - `ink.imread`/`imwrite` use `np.fromfile` + `imdecode`, so non-ASCII Windows paths work.
+- **Untested on real Windows hardware.** Andrew will test on his PC.
+
+## Windows: tested (2026-12-02)
+
+Machine: Windows 10 Pro 22H2, i9-9900K, 32 GB RAM, **RTX 2080 SUPER (8 GB)**, driver 610.88 (reports CUDA 13.3). Folder on F:, HF cache already redirected to F: via `HF_HOME`.
+
+- **Install.bat:** finished in 110 s with "All done" and "running on NVIDIA GPU (NVIDIA GeForce RTX 2080 SUPER)". Picked cu130 (after the fix below).
+- **torch:** `2.12.1+cu130 True NVIDIA GeForce RTX 2080 SUPER`.
+- **CLI timings (`ink.py <photo> --paper`, wall clock):** nova 22 s, motorcycle 24 s, cadillac-pair 20 s. Breakdown: imports 4 s, model load 11 s (8 s with `HF_HUB_OFFLINE=1`), then:
+
+  | photo | analyze (GPU) | draw (CPU) |
+  |---|---|---|
+  | nova | 2.9 s (4.9 s first call) | 2.3 s |
+  | motorcycle | 3.9–4.1 s | 4.1 s |
+  | cadillac-pair | 2.4–2.6 s | 1.3 s |
+
+  So analysis is roughly 10× faster than the Mac CPU's 25–40 s; the CLI's wall time is now dominated by start-up.
+- **Output vs Mac:** motorcycle and Nova match the `_expected` images. On the motorcycle, both mirrors, the cargo bag and the frame/wheel gaps survive. The Cadillac pair is close; the crop is a few px narrower and the far car's ground shadow is lighter, which is ordinary GPU/CPU numeric drift.
+- **UI:** loads at :7860. The first photo takes about 30 s (models load on first use). Detail slider, red erase, green add plus Redraw, PNG and SVG downloads (both valid), Sketchy, Paper look off and Hide background all work, with no server errors. A slider redraw takes **about 3 s server-side** (`make()` profiled: all CPU in `render()`, no single hotspot) and roughly 5–9 s end to end in the browser, against about 1 s on the Mac. This is the i9-9900K being slower single-threaded than Apple Silicon plus Gradio moving the full-size photo and a 3 MB PNG. It is not a Windows or GPU bug.
+- **Non-ASCII paths:** `...\Temp\Café Ñandú\növa é.jpg` read and wrote the PNG and SVG fine.
+- **Not exercised:** double-clicking `Ink Drawing.bat` itself (app.py was run directly, which is what it calls), and the cu126 branch.
+
+Changed:
+- **`Install.bat` CUDA parsing:** newer NVIDIA drivers (610.x) print `CUDA UMD Version: 13.3` instead of `CUDA Version: 13.x`. The old regex missed it and silently fell back to cu126. The pattern is now `CUDA (UMD )?Version:\s*(\d+)` (group 2), which handles both formats. Tested through cmd's `for /f`; the file is still CRLF. Nothing Mac-side changed.
+
+Cosmetic, left alone: on Windows without Developer Mode, huggingface_hub prints a long "symlinks not supported" warning per model during install. It's harmless, but a friend may find it alarming; `HF_HUB_DISABLE_SYMLINKS_WARNING=1` in `Install.bat` would silence it.
+
 ## TODO, in priority order
 
 1. **Generalize the script.**

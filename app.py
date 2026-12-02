@@ -54,7 +54,7 @@ def make(ed, style, hide_bg, paper_look, mode_label, detail, darkness, light, el
     fs.write(svg); fs.close()
     if paper_look:
         out = ink.paper(out, sheet=sheet if sheet is not None else ink.default_sheet())  # RGB
-    cv2.imwrite(f.name, cv2.cvtColor(out, cv2.COLOR_RGB2BGR) if out.ndim == 3 else out)
+    ink.imwrite(f.name, cv2.cvtColor(out, cv2.COLOR_RGB2BGR) if out.ndim == 3 else out)
     if hide:
         note = 'Drew the car only. Paint green over anything else you want to keep (cover the whole thing).'
         if add.any():

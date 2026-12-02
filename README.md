@@ -23,15 +23,18 @@ The pen work itself is plain OpenCV and NumPy.
 
 ![Clean vs Sketchy](docs/styles.jpg)
 
-## Install (Apple Silicon Mac)
+## Install
 
-Double-click `Install.command`. It installs [uv](https://github.com/astral-sh/uv) if needed, creates a local `.venv`, and downloads the models (about 1.3 GB). Then double-click `Ink Drawing.command` and the tool opens in your browser. [README.txt](README.txt) has plain-English steps.
+**Mac (Apple Silicon):** double-click `Install.command`, then `Ink Drawing.command`.
+**Windows (64-bit):** double-click `Install.bat`, then `Ink Drawing.bat`. On first run, SmartScreen may ask: More info → Run anyway.
+
+The installer installs [uv](https://github.com/astral-sh/uv) if needed, creates a local `.venv`, and downloads the models (about 1.3 GB). Then double-click `Ink Drawing.command` and the tool opens in your browser. [README.txt](README.txt) has plain-English steps.
 
 To install by hand instead:
 
 ```bash
 uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements.txt
-.venv/bin/python app.py --open
+.venv/bin/python app.py --open        # Windows: .venv\Scripts\python.exe app.py --open
 ```
 
 ## Use

@@ -1,7 +1,12 @@
 INK DRAWING: turns a car photo into a pen-and-ink drawing
 
-Needs: a Mac with Apple Silicon (M1 or newer), internet for the first setup,
-and about 4 GB of free space.
+Needs: a Mac with Apple Silicon (M1 or newer) or a 64-bit Windows PC,
+internet for the first setup, and about 4 GB of free space.
+
+ON WINDOWS: same steps, but use the .bat files:
+  Install.bat instead of Install.command, Ink Drawing.bat instead of
+  Ink Drawing.command. If Windows shows "Windows protected your PC", click
+  "More info" then "Run anyway". Closing the black window stops the tool.
 
 FIRST TIME ONLY: install
   1. Right-click "Install.command" and choose Open.
